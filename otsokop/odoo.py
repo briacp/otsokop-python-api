@@ -510,14 +510,22 @@ class Odoo:
     def get_stock_moves(self, date_start, date_end):
         datetime_start, datetime_end = self._interval_dates(date_start, date_end)
 
+        return self._get_stock_moves(
+            [
+                ["date_expected", ">=", datetime_start],
+                ["date_expected", "<=", datetime_end],
+            ]
+        )
+
+    def get_stock_moves_by_ids(self, ids):
+        return self._get_stock_moves([["id", "in", ids]])
+
+    def _get_stock_moves(self, domain):
         stock_moves = self.execute_kw(
             "stock.move",
             "search_read",
             [
-                [
-                    ["date_expected", ">=", datetime_start],
-                    ["date_expected", "<=", datetime_end],
-                ],
+                domain,
                 [
                     "date_expected",
                     "location_id",
@@ -531,13 +539,20 @@ class Odoo:
             ],
         )
 
+        if stock_moves is None:
+            raise RuntimeError("Could not retrieve stock moves from Odoo")
+        if not stock_moves:
+            return pd.DataFrame()
+
         for sm in stock_moves:
             self._remove_odoo_id(
                 sm, ["product_id", "location_id", "picking_type_id", "location_dest_id"]
             )
         result = pd.DataFrame(stock_moves)
         result["date_expected"] = pd.to_datetime(result["date_expected"])
-        self._set_zeros_to_none(result, ["picking_type_id"])
+        result["picking_type_id"] = (
+            result["picking_type_id"].astype("Int64").replace(0, pd.NA)
+        )
         result = result.rename(
             columns={
                 "location_id": "stock_location_id",
@@ -548,8 +563,11 @@ class Odoo:
 
         return result
 
-    @odoo_cache(force_fetch=False)
     def get_stock_move_lines(self, date_start, date_end):
+        return self._get_stock_move_lines(date_start, date_end)
+
+    @odoo_cache(force_fetch=False)
+    def _get_stock_move_lines(self, date_start, date_end):
         datetime_start, datetime_end = self._interval_dates(date_start, date_end)
 
         result = self.execute_kw(
@@ -558,7 +576,7 @@ class Odoo:
             [
                 [
                     ["date", ">=", datetime_start],
-                    ["date", "<", datetime_end],
+                    ["date", "<=", datetime_end],
                 ],
                 [
                     "date",
@@ -574,6 +592,11 @@ class Odoo:
                 ],
             ],
         )
+
+        if result is None:
+            raise RuntimeError("Could not retrieve stock move lines from Odoo")
+        if not result:
+            return pd.DataFrame()
 
         for row in result:
             self._remove_odoo_id(
@@ -596,7 +619,9 @@ class Odoo:
                 "product_uom_id": "uom_id",
             }
         )
-        self._set_zeros_to_none(result, ["stock_move_id"])
+        result["stock_move_id"] = (
+            result["stock_move_id"].astype("Int64").replace(0, pd.NA)
+        )
         result["date"] = pd.to_datetime(result["date"])
         return result
 
